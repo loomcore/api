@@ -178,11 +178,6 @@ export class AuthController {
       throw new BadRequestError('Missing required fields: userId is required.');
     }
 
-    const deviceId = getDeviceIdFromCookie(req);
-    if (!deviceId || typeof deviceId !== 'string') {
-      throw new BadRequestError('Missing required fields: deviceId is required.');
-    }
-
     const loginResponse = await impersonateUser(
       this.database,
       { userContext },
