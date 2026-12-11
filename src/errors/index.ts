@@ -1,4 +1,5 @@
 export * from './bad-request.error.js';
+export * from './conflict.error.js';
 export * from './database-connection.error.js';
 export * from './duplicate-key.error.js';
 export * from './id-not-found.error.js';

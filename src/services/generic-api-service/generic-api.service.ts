@@ -17,6 +17,7 @@ import { stripSenderProvidedSystemProperties } from '../utils/strip-sender-provi
 import type { IGenericApiService } from './generic-api-service.interface.js';
 import { GenericQueryService } from '../generic-query-service/generic-query.service.js';
 import type { IRequestContext } from '../request-context.interface.js';
+import type { WriteOperation } from '../write-operation.type.js';
 
 export class GenericApiService<T extends IEntity, TContext extends IRequestContext = IRequestContext>
   extends GenericQueryService<T, TContext>
@@ -79,6 +80,8 @@ export class GenericApiService<T extends IEntity, TContext extends IRequestConte
       createdEntity = this.postProcessEntity(context, spec, insertResult.entity);
     }
 
+    await this.onAfterWrite(context, 'create', createdEntity);
+
     return createdEntity;
   }
 
@@ -103,11 +106,14 @@ export class GenericApiService<T extends IEntity, TContext extends IRequestConte
       }
     }
 
+    await this.onAfterWrite(context, 'createMany', createdEntities);
+
     return createdEntities;
   }
 
   async batchUpdate(context: TContext, entities: Partial<T>[]): Promise<T[]> {
     if (!entities || entities.length === 0) {
+      await this.onAfterWrite(context, 'batchUpdate', []);
       return [];
     }
 
@@ -129,7 +135,11 @@ export class GenericApiService<T extends IEntity, TContext extends IRequestConte
       operations,
     );
 
-    return rawUpdatedEntities.map((entity) => this.postProcessEntity(context, spec, entity));
+    const updatedEntities = rawUpdatedEntities.map((entity) => this.postProcessEntity(context, spec, entity));
+
+    await this.onAfterWrite(context, 'batchUpdate', updatedEntities);
+
+    return updatedEntities;
   }
 
   async fullUpdateById(context: TContext, id: AppIdType, entity: T): Promise<T> {
@@ -153,7 +163,11 @@ export class GenericApiService<T extends IEntity, TContext extends IRequestConte
       operations,
     );
 
-    return this.postProcessEntity(context, spec, rawUpdatedEntity);
+    const updatedEntity = this.postProcessEntity(context, spec, rawUpdatedEntity);
+
+    await this.onAfterWrite(context, 'fullUpdateById', updatedEntity);
+
+    return updatedEntity;
   }
 
   async partialUpdateById(context: TContext, id: AppIdType, entity: Partial<T>): Promise<T> {
@@ -173,7 +187,11 @@ export class GenericApiService<T extends IEntity, TContext extends IRequestConte
       operations,
     );
 
-    return this.postProcessEntity(context, spec, updated);
+    const updatedEntity = this.postProcessEntity(context, spec, updated);
+
+    await this.onAfterWrite(context, 'partialUpdateById', updatedEntity);
+
+    return updatedEntity;
   }
 
   async update(context: TContext, queryOptions: IQueryOptions, entity: Partial<T>): Promise<T[]> {
@@ -191,11 +209,18 @@ export class GenericApiService<T extends IEntity, TContext extends IRequestConte
       operations,
     );
 
-    return rawUpdatedEntities.map((e) => this.postProcessEntity(context, spec, e));
+    const updatedEntities = rawUpdatedEntities.map((e) => this.postProcessEntity(context, spec, e));
+
+    await this.onAfterWrite(context, 'update', updatedEntities);
+
+    return updatedEntities;
   }
 
   async deleteById(context: TContext, id: AppIdType): Promise<DeleteResult> {
     this.assertValidId(id);
+
+    await this.onBeforeDelete(context, id);
+
     const filters: Filters = { _id: { eq: id }, ...this.getScopeFilters(context) };
     const deleteResult = await this.database.deleteOne(this.pluralResourceName, filters);
 
@@ -203,12 +228,21 @@ export class GenericApiService<T extends IEntity, TContext extends IRequestConte
       throw new IdNotFoundError();
     }
 
+    await this.onAfterWrite(context, 'deleteById', deleteResult);
+
     return deleteResult;
   }
 
   async deleteMany(context: TContext, queryOptions: IQueryOptions): Promise<DeleteResult> {
     const { queryOptions: preparedQuery } = this.buildQuery(context, queryOptions, []);
-    return this.database.deleteMany(this.pluralResourceName, preparedQuery.filters || {});
+
+    await this.onBeforeDelete(context, undefined, preparedQuery.filters);
+
+    const deleteResult = await this.database.deleteMany(this.pluralResourceName, preparedQuery.filters || {});
+
+    await this.onAfterWrite(context, 'deleteMany', deleteResult);
+
+    return deleteResult;
   }
 
   /**
@@ -300,5 +334,42 @@ export class GenericApiService<T extends IEntity, TContext extends IRequestConte
     _isCreate: boolean,
   ): Promise<Partial<T>> {
     return entity;
+  }
+
+  /**
+   * Lifecycle hook invoked once at the end of every write and delete method.
+   * Default is a no-op. Override to run post-write side effects (e.g., flagging
+   * dependent entities for regeneration) without modifying postProcessEntity.
+   *
+   * For batch methods (createMany, batchUpdate, update, deleteMany), this hook
+   * is invoked once for the entire operation, not per entity.
+   *
+   * @param context The request/user context
+   * @param operation The write operation that completed
+   * @param result The result of the write: a single entity, array of entities, or DeleteResult
+   */
+  protected async onAfterWrite(
+    _context: TContext,
+    _operation: WriteOperation,
+    _result: T | T[] | DeleteResult | null,
+  ): Promise<void> {
+    // Default no-op — derived classes override to run side effects
+  }
+
+  /**
+   * Lifecycle hook invoked before the database delete runs in deleteById and deleteMany.
+   * Default is a no-op. Override to block deletions (e.g., throw ConflictError when
+   * dependents exist) before anything is removed.
+   *
+   * @param context The request/user context
+   * @param id The target entity ID (for deleteById)
+   * @param filters The delete query filters (for deleteMany)
+   */
+  protected async onBeforeDelete(
+    _context: TContext,
+    _id?: AppIdType,
+    _filters?: Filters,
+  ): Promise<void> {
+    // Default no-op — derived classes override to guard deletions
   }
 }
