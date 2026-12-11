@@ -18,3 +18,4 @@ export * from './query-scope.interface.js';
 export * from './tenant-scope.js';
 export * from './tenancy-mode.type.js';
 export * from './model-spec-resolver.interface.js';
+export * from './write-operation.type.js';
