@@ -126,6 +126,7 @@ export class GenericApiService<T extends IEntity, TContext extends IRequestConte
       }),
     );
 
+    // buildQuery calls getScopeFilters, so the resulting filters include all scope filters.
     const { queryOptions, operations } = this.buildQuery(context, {});
 
     const rawUpdatedEntities = await this.database.batchUpdate<T>(
@@ -151,6 +152,7 @@ export class GenericApiService<T extends IEntity, TContext extends IRequestConte
     this.validate(spec, entity, { partial: false });
     this.detectStrippedFields(context, spec, entity);
 
+    // buildQuery calls getScopeFilters, so the resulting filters include all scope filters.
     const { operations, queryOptions } = this.buildQuery(context, {});
     const scopeFilters: Filters = { ...queryOptions.filters, _id: { eq: id } };
 
@@ -177,6 +179,7 @@ export class GenericApiService<T extends IEntity, TContext extends IRequestConte
     this.detectStrippedFields(context, spec, entity);
     const prepared = await this.preProcessEntity(context, spec, entity, false);
 
+    // buildQuery calls getScopeFilters, so the resulting filters include all scope filters.
     const { operations } = this.buildQuery(context, {});
     const filters: Filters = { _id: { eq: id }, ...this.getScopeFilters(context) };
 
@@ -199,6 +202,7 @@ export class GenericApiService<T extends IEntity, TContext extends IRequestConte
     this.validate(spec, entity, { partial: true });
     this.detectStrippedFields(context, spec, entity);
 
+    // buildQuery calls getScopeFilters, so the resulting filters include all scope filters.
     const { queryOptions: preparedQuery, operations } = this.buildQuery(context, queryOptions, []);
     const preparedEntity = await this.preProcessEntity(context, spec, entity, false);
 
@@ -219,34 +223,37 @@ export class GenericApiService<T extends IEntity, TContext extends IRequestConte
   async deleteById(context: TContext, id: AppIdType): Promise<DeleteResult> {
     this.assertValidId(id);
 
-    const reasons = await this.onBeforeDelete(context, id);
+    const filters: Filters = { _id: { eq: id }, ...this.getScopeFilters(context) };
+
+    const reasons = await this.onBeforeDelete(context, filters);
     if (reasons.length > 0) {
       throw new ConflictError('Delete was blocked', reasons);
     }
 
-    const filters: Filters = { _id: { eq: id }, ...this.getScopeFilters(context) };
     const deleteResult = await this.database.deleteOne(this.pluralResourceName, filters);
 
     if (deleteResult.count <= 0) {
       throw new IdNotFoundError();
     }
 
-    await this.onAfterWrite(context, 'deleteById', deleteResult);
+    await this.onAfterWrite(context, 'deleteById', deleteResult, filters);
 
     return deleteResult;
   }
 
   async deleteMany(context: TContext, queryOptions: IQueryOptions): Promise<DeleteResult> {
+    // buildQuery calls getScopeFilters, so the resulting filters include all scope filters.
     const { queryOptions: preparedQuery } = this.buildQuery(context, queryOptions, []);
+    const filters = preparedQuery.filters || {};
 
-    const reasons = await this.onBeforeDelete(context, undefined, preparedQuery.filters);
+    const reasons = await this.onBeforeDelete(context, filters);
     if (reasons.length > 0) {
       throw new ConflictError('Delete was blocked', reasons);
     }
 
-    const deleteResult = await this.database.deleteMany(this.pluralResourceName, preparedQuery.filters || {});
+    const deleteResult = await this.database.deleteMany(this.pluralResourceName, filters);
 
-    await this.onAfterWrite(context, 'deleteMany', deleteResult);
+    await this.onAfterWrite(context, 'deleteMany', deleteResult, filters);
 
     return deleteResult;
   }
@@ -352,11 +359,13 @@ export class GenericApiService<T extends IEntity, TContext extends IRequestConte
    * @param context The request/user context
    * @param operation The write operation that completed
    * @param result The result of the write: a single entity, array of entities, or DeleteResult
+   * @param filters Provided for delete operations; the same object the delete ran with, including all scope filters
    */
   protected async onAfterWrite(
     _context: TContext,
     _operation: WriteOperation,
     _result: T | T[] | DeleteResult | null,
+    _filters?: Filters,
   ): Promise<void> {
     // Default no-op — derived classes override to run side effects
   }
@@ -367,14 +376,15 @@ export class GenericApiService<T extends IEntity, TContext extends IRequestConte
    * Return one or more reasons to abort the delete; the base service throws ConflictError with those reasons.
    * A derived service may also throw to abort the delete.
    *
+   * `filters` is the exact object the database delete will run with and already includes all scope filters.
+   * Overrides that look up records must use these filters so lookups honor the same scopes as the delete.
+   *
    * @param context The request/user context
-   * @param id The target entity ID (for deleteById)
-   * @param filters The delete query filters (for deleteMany)
+   * @param filters The filters the database delete will use, including all scope filters
    */
   protected async onBeforeDelete(
     _context: TContext,
-    _id?: AppIdType,
-    _filters?: Filters,
+    _filters: Filters,
   ): Promise<string[]> {
     return [];
   }

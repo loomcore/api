@@ -150,6 +150,7 @@ export class GenericQueryService<T extends IEntity, TContext extends IRequestCon
     if (prepareQueryCustom) {
       ({ operations, queryOptions } = prepareQueryCustom(context, {}, []));
     }
+    // buildQuery calls getScopeFilters, so the resulting filters include all scope filters.
     ({ operations, queryOptions } = this.buildQuery(context, queryOptions, operations));
 
     const spec = await this.resolveModelSpec(context);
@@ -187,6 +188,7 @@ export class GenericQueryService<T extends IEntity, TContext extends IRequestCon
     if (prepareQueryCustom) {
       ({ queryOptions, operations } = prepareQueryCustom(context, queryOptions, operations));
     }
+    // buildQuery calls getScopeFilters, so the resulting filters include all scope filters.
     ({ queryOptions, operations } = this.buildQuery(context, queryOptions, operations));
 
     const spec = await this.resolveModelSpec(context);
@@ -233,6 +235,7 @@ export class GenericQueryService<T extends IEntity, TContext extends IRequestCon
     if (prepareQueryCustom) {
       ({ operations, queryOptions } = prepareQueryCustom(context, {}, []));
     }
+    // buildQuery calls getScopeFilters, so the resulting filters include all scope filters.
     ({ operations, queryOptions } = this.buildQuery(context, queryOptions, operations));
 
     const filters: Filters = { ...queryOptions.filters, _id: { eq: id } };
@@ -251,11 +254,13 @@ export class GenericQueryService<T extends IEntity, TContext extends IRequestCon
   }
 
   async getCount(context: TContext): Promise<number> {
+    // buildQuery calls getScopeFilters, so the resulting filters include all scope filters.
     const { queryOptions } = this.buildQuery(context, {});
     return this.database.getCount(this.pluralResourceName, queryOptions.filters || {});
   }
 
   async find(context: TContext, queryOptions: IQueryOptions): Promise<T[]> {
+    // buildQuery calls getScopeFilters, so the resulting filters include all scope filters.
     const { queryOptions: preparedQuery } = this.buildQuery(context, queryOptions, []);
     const spec = await this.resolveModelSpec(context);
     const rawEntities = await this.database.find<T>(this.pluralResourceName, preparedQuery);
@@ -263,6 +268,7 @@ export class GenericQueryService<T extends IEntity, TContext extends IRequestCon
   }
 
   async findOne(context: TContext, queryOptions: IQueryOptions): Promise<T | null> {
+    // buildQuery calls getScopeFilters, so the resulting filters include all scope filters.
     const { queryOptions: preparedQuery, operations } = this.buildQuery(context, queryOptions, []);
     const spec = await this.resolveModelSpec(context);
     const rawEntity = await this.database.findOne<T>(

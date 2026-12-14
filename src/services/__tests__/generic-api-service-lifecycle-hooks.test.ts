@@ -1,6 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
 import type { Filters, IEntity } from '@loomcore/common/models';
-import type { AppIdType } from '@loomcore/common/types';
 import { GenericApiService } from '../generic-api-service/generic-api.service.js';
 import { TestExpressApp } from '../../__tests__/test-express-app.js';
 import { TestEntity, testModelSpec } from '../../__tests__/index.js';
@@ -19,12 +18,12 @@ class TestableApiService<T extends IEntity> extends GenericApiService<T> {
     context: IRequestContext;
     operation: WriteOperation;
     result: T | T[] | DeleteResult | null;
+    filters?: Filters;
   }> = [];
 
   public beforeDeleteCalls: Array<{
     context: IRequestContext;
-    id?: AppIdType;
-    filters?: Filters;
+    filters: Filters;
   }> = [];
 
   public hookCallOrder: string[] = [];
@@ -35,19 +34,23 @@ class TestableApiService<T extends IEntity> extends GenericApiService<T> {
     context: IRequestContext,
     operation: WriteOperation,
     result: T | T[] | DeleteResult | null,
+    filters?: Filters,
   ): Promise<void> {
     this.hookCallOrder.push('onAfterWrite');
-    this.afterWriteCalls.push({ context, operation, result });
+    this.afterWriteCalls.push({ context, operation, result, filters });
   }
 
   protected override async onBeforeDelete(
     context: IRequestContext,
-    id?: AppIdType,
-    filters?: Filters,
+    filters: Filters,
   ): Promise<string[]> {
     this.hookCallOrder.push('onBeforeDelete');
-    this.beforeDeleteCalls.push({ context, id, filters });
+    this.beforeDeleteCalls.push({ context, filters });
     return this.beforeDeleteReasons;
+  }
+
+  public getScopeFiltersForTest(context: IRequestContext): Filters {
+    return this.getScopeFilters(context);
   }
 
   public resetTracking(): void {
@@ -96,6 +99,16 @@ describe('GenericApiService lifecycle hooks', () => {
         expect(service.afterWriteCalls[0].context).toBe(context);
         expect(service.afterWriteCalls[0].result).toEqual(created);
         expect((service.afterWriteCalls[0].result as TestEntity).name).toBe('Test Entity');
+      });
+
+      it('should receive undefined filters for a non-delete operation', async () => {
+        const context = getTestMetaOrgContext();
+
+        await service.create(context, { name: 'Created', isActive: true });
+
+        expect(service.afterWriteCalls).toHaveLength(1);
+        expect(service.afterWriteCalls[0].operation).toBe('create');
+        expect(service.afterWriteCalls[0].filters).toBeUndefined();
       });
 
       it('should not fire onAfterWrite when create fails validation', async () => {
@@ -256,6 +269,21 @@ describe('GenericApiService lifecycle hooks', () => {
         expect(service.afterWriteCalls[0].result).toEqual(deleteResult);
         expect((service.afterWriteCalls[0].result as DeleteResult).count).toBe(1);
       });
+
+      it('should receive the same filters that were passed to onBeforeDelete', async () => {
+        const created = await service.create(getTestMetaOrgContext(), { name: 'To Delete', isActive: true });
+        service.resetTracking();
+        const context = getTestMetaOrgContext();
+
+        await service.deleteById(context, created!._id);
+
+        expect(service.afterWriteCalls).toHaveLength(1);
+        expect(service.afterWriteCalls[0].filters).toBe(service.beforeDeleteCalls[0].filters);
+        expect(service.afterWriteCalls[0].filters).toEqual({
+          _id: { eq: created!._id },
+          ...service.getScopeFiltersForTest(context),
+        });
+      });
     });
 
     describe('deleteMany', () => {
@@ -277,6 +305,25 @@ describe('GenericApiService lifecycle hooks', () => {
         expect((service.afterWriteCalls[0].result as DeleteResult).count).toBe(2);
       });
 
+      it('should receive the same filters that were passed to onBeforeDelete', async () => {
+        await service.createMany(getTestMetaOrgContext(), [
+          { name: 'Entity 1', isActive: true },
+          { name: 'Entity 2', isActive: true },
+        ]);
+        service.resetTracking();
+        const context = getTestMetaOrgContext();
+
+        await service.deleteMany(context, { filters: { isActive: { eq: true } } });
+
+        expect(service.afterWriteCalls).toHaveLength(1);
+        expect(service.afterWriteCalls[0].filters).toBeDefined();
+        expect(service.afterWriteCalls[0].filters).toBe(service.beforeDeleteCalls[0].filters);
+        expect(service.afterWriteCalls[0].filters).toEqual({
+          isActive: { eq: true },
+          ...service.getScopeFiltersForTest(context),
+        });
+      });
+
       it('should fire onAfterWrite once even when no entities match', async () => {
         const context = getTestMetaOrgContext();
 
@@ -291,7 +338,7 @@ describe('GenericApiService lifecycle hooks', () => {
 
   describe('onBeforeDelete', () => {
     describe('deleteById', () => {
-      it('should fire onBeforeDelete before the database delete with the entity ID', async () => {
+      it('should fire onBeforeDelete before the database delete with filters containing _id and the context scope filters', async () => {
         const created = await service.create(getTestMetaOrgContext(), { name: 'To Delete', isActive: true });
         service.resetTracking();
         const context = getTestMetaOrgContext();
@@ -300,8 +347,24 @@ describe('GenericApiService lifecycle hooks', () => {
 
         expect(service.beforeDeleteCalls).toHaveLength(1);
         expect(service.beforeDeleteCalls[0].context).toBe(context);
-        expect(service.beforeDeleteCalls[0].id).toEqual(created!._id);
-        expect(service.beforeDeleteCalls[0].filters).toBeUndefined();
+        expect(service.beforeDeleteCalls[0].filters).toEqual({
+          _id: { eq: created!._id },
+          ...service.getScopeFiltersForTest(context),
+        });
+      });
+
+      it('should pass onBeforeDelete filters containing both _id and the same values getScopeFilters returns', async () => {
+        const created = await service.create(getTestMetaOrgContext(), { name: 'To Delete', isActive: true });
+        service.resetTracking();
+        const context = getTestMetaOrgContext();
+        const scopeFilters = service.getScopeFiltersForTest(context);
+
+        await service.deleteById(context, created!._id);
+
+        const filters = service.beforeDeleteCalls[0].filters;
+        expect(filters._id).toEqual({ eq: created!._id });
+        expect(filters).toMatchObject(scopeFilters);
+        expect(filters).toEqual({ _id: { eq: created!._id }, ...scopeFilters });
       });
 
       it('should allow the delete when onBeforeDelete returns an empty array', async () => {
@@ -342,7 +405,7 @@ describe('GenericApiService lifecycle hooks', () => {
     });
 
     describe('deleteMany', () => {
-      it('should fire onBeforeDelete before the database delete with the query filters', async () => {
+      it('should fire onBeforeDelete before the database delete with the prepared query filters', async () => {
         await service.createMany(getTestMetaOrgContext(), [
           { name: 'Entity 1', isActive: true },
           { name: 'Entity 2', isActive: true },
@@ -354,9 +417,31 @@ describe('GenericApiService lifecycle hooks', () => {
 
         expect(service.beforeDeleteCalls).toHaveLength(1);
         expect(service.beforeDeleteCalls[0].context).toBe(context);
-        expect(service.beforeDeleteCalls[0].id).toBeUndefined();
         expect(service.beforeDeleteCalls[0].filters).toBeDefined();
-        expect(service.beforeDeleteCalls[0].filters?.isActive).toEqual({ eq: true });
+        expect(service.beforeDeleteCalls[0].filters.isActive).toEqual({ eq: true });
+        expect(service.beforeDeleteCalls[0].filters).toEqual({
+          isActive: { eq: true },
+          ...service.getScopeFiltersForTest(context),
+        });
+      });
+
+      it('should pass the prepared filters including scope filters and never undefined', async () => {
+        await service.createMany(getTestMetaOrgContext(), [
+          { name: 'Entity 1', isActive: true },
+          { name: 'Entity 2', isActive: true },
+        ]);
+        service.resetTracking();
+        const context = getTestMetaOrgContext();
+        const scopeFilters = service.getScopeFiltersForTest(context);
+
+        await service.deleteMany(context, { filters: { isActive: { eq: true } } });
+
+        const filters = service.beforeDeleteCalls[0].filters;
+        expect(filters).toBeDefined();
+        expect(filters).not.toBeUndefined();
+        expect(filters.isActive).toEqual({ eq: true });
+        expect(filters).toMatchObject(scopeFilters);
+        expect(filters).toEqual({ isActive: { eq: true }, ...scopeFilters });
       });
 
       it('should throw ConflictError with the returned reasons and skip the delete when onBeforeDelete returns reasons', async () => {
