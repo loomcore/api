@@ -35,7 +35,7 @@ describe('errorHandler middleware', () => {
     it('should respond with 409 status for ConflictError', () => {
       const res = createMockResponse();
       const req = createMockRequest();
-      const error = new ConflictError('Cannot delete entity');
+      const error = new ConflictError('Resource conflict');
 
       errorHandler(error, req, res, mockNext);
 
@@ -45,7 +45,7 @@ describe('errorHandler middleware', () => {
     it('should include the error message in the response', () => {
       const res = createMockResponse();
       const req = createMockRequest();
-      const error = new ConflictError('Entity has dependents');
+      const error = new ConflictError('Version mismatch');
 
       errorHandler(error, req, res, mockNext);
 
@@ -53,7 +53,7 @@ describe('errorHandler middleware', () => {
         expect.objectContaining({
           success: false,
           status: 409,
-          errors: [{ message: 'Entity has dependents' }],
+          errors: [{ message: 'Version mismatch' }],
         })
       );
     });
@@ -61,13 +61,8 @@ describe('errorHandler middleware', () => {
     it('should include details in the response when provided', () => {
       const res = createMockResponse();
       const req = createMockRequest();
-      const details = {
-        dependents: [
-          { type: 'Template', id: 'tpl-1', name: 'My Template' },
-          { type: 'Query', id: 'qry-1', name: 'My Query' },
-        ],
-      };
-      const error = new ConflictError('Cannot delete: 2 dependents exist', details);
+      const details = { expectedVersion: 2, actualVersion: 3 };
+      const error = new ConflictError('Version mismatch', details);
 
       errorHandler(error, req, res, mockNext);
 
@@ -75,13 +70,8 @@ describe('errorHandler middleware', () => {
         expect.objectContaining({
           success: false,
           status: 409,
-          errors: [{ message: 'Cannot delete: 2 dependents exist' }],
-          details: {
-            dependents: [
-              { type: 'Template', id: 'tpl-1', name: 'My Template' },
-              { type: 'Query', id: 'qry-1', name: 'My Query' },
-            ],
-          },
+          errors: [{ message: 'Version mismatch' }],
+          details: { expectedVersion: 2, actualVersion: 3 },
         })
       );
     });
@@ -93,7 +83,7 @@ describe('errorHandler middleware', () => {
 
       errorHandler(error, req, res, mockNext);
 
-      const jsonCall = (res.json as any).mock.calls[0][0];
+      const jsonCall = vi.mocked(res.json).mock.calls[0][0];
       expect(jsonCall).not.toHaveProperty('details');
       expect(jsonCall.success).toBe(false);
       expect(jsonCall.status).toBe(409);
@@ -127,14 +117,14 @@ describe('errorHandler middleware', () => {
     it('should handle details as a simple array', () => {
       const res = createMockResponse();
       const req = createMockRequest();
-      const details = ['dependent-1', 'dependent-2'];
-      const error = new ConflictError('Has dependents', details);
+      const details = ['alpha', 'beta'];
+      const error = new ConflictError('Resource conflict', details);
 
       errorHandler(error, req, res, mockNext);
 
       expect(res.json).toHaveBeenCalledWith(
         expect.objectContaining({
-          details: ['dependent-1', 'dependent-2'],
+          details: ['alpha', 'beta'],
         })
       );
     });
@@ -162,7 +152,7 @@ describe('errorHandler middleware', () => {
 
       errorHandler(error, req, res, mockNext);
 
-      const jsonCall = (res.json as any).mock.calls[0][0];
+      const jsonCall = vi.mocked(res.json).mock.calls[0][0];
       expect(jsonCall).not.toHaveProperty('details');
       expect(jsonCall.status).toBe(400);
     });
@@ -193,7 +183,7 @@ describe('errorHandler middleware', () => {
 
       errorHandler(error, req, res, mockNext);
 
-      const jsonCall = (res.json as any).mock.calls[0][0];
+      const jsonCall = vi.mocked(res.json).mock.calls[0][0];
       expect(jsonCall).not.toHaveProperty('details');
     });
   });
