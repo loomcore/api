@@ -1,11 +1,8 @@
 import { CustomError } from '@loomcore/common/errors';
 
 /**
- * ConflictError (HTTP 409) - Thrown when a request conflicts with the current state
- * of the resource, such as when trying to delete an entity that has dependents.
- *
- * Supports an optional `details` payload (e.g., a list of dependent entities)
- * that is serialized in the error response.
+ * HTTP 409 — a request that conflicts with the current state of the resource.
+ * Optional `details` is an opaque payload forwarded in the error response; the library does not inspect or shape it.
  */
 export class ConflictError extends CustomError {
   statusCode = 409;

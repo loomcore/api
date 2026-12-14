@@ -63,7 +63,7 @@ export const errorHandler = (err: Error, req: Request, res: Response, next: Next
     const responseOptions: { errors: { message: string; field?: string }[]; details?: unknown } = {
       errors: err.serializeErrors()
     };
-    // Include details if present (e.g., ConflictError with dependent entity list)
+    // Include an optional opaque details payload when the error provides one
     if ('details' in err && err.details !== undefined) {
       responseOptions.details = err.details;
     }

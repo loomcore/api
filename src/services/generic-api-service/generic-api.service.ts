@@ -338,8 +338,7 @@ export class GenericApiService<T extends IEntity, TContext extends IRequestConte
 
   /**
    * Lifecycle hook invoked once at the end of every write and delete method.
-   * Default is a no-op. Override to run post-write side effects (e.g., flagging
-   * dependent entities for regeneration) without modifying postProcessEntity.
+   * Default is a no-op. Override to run post-write side effects without modifying postProcessEntity.
    *
    * For batch methods (createMany, batchUpdate, update, deleteMany), this hook
    * is invoked once for the entire operation, not per entity.
@@ -358,8 +357,7 @@ export class GenericApiService<T extends IEntity, TContext extends IRequestConte
 
   /**
    * Lifecycle hook invoked before the database delete runs in deleteById and deleteMany.
-   * Default is a no-op. Override to block deletions (e.g., throw ConflictError when
-   * dependents exist) before anything is removed.
+   * Default is a no-op. A derived service may throw to abort the delete before anything is removed.
    *
    * @param context The request/user context
    * @param id The target entity ID (for deleteById)
@@ -370,6 +368,6 @@ export class GenericApiService<T extends IEntity, TContext extends IRequestConte
     _id?: AppIdType,
     _filters?: Filters,
   ): Promise<void> {
-    // Default no-op — derived classes override to guard deletions
+    // Default no-op — derived classes override to abort the delete
   }
 }

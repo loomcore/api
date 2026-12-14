@@ -5,9 +5,9 @@ import { CustomError } from '@loomcore/common/errors';
 describe('ConflictError', () => {
   describe('constructor', () => {
     it('should create an error with the given message', () => {
-      const error = new ConflictError('Cannot delete entity');
+      const error = new ConflictError('Version mismatch');
 
-      expect(error.message).toBe('Cannot delete entity');
+      expect(error.message).toBe('Version mismatch');
     });
 
     it('should have statusCode 409', () => {
@@ -29,44 +29,43 @@ describe('ConflictError', () => {
     });
 
     it('should store the details when provided', () => {
-      const details = { dependents: ['entity-1', 'entity-2'] };
-      const error = new ConflictError('Cannot delete: has dependents', details);
+      const details = { field: 'email' };
+      const error = new ConflictError('Duplicate value', details);
 
       expect(error.details).toEqual(details);
     });
 
-    it('should store complex details object', () => {
+    it('should store a nested details object', () => {
       const details = {
-        dependents: [
-          { type: 'Template', id: 'tpl-1', name: 'My Template' },
-          { type: 'Query', id: 'qry-1', name: 'My Query' },
-        ],
-        count: 2,
+        expectedVersion: 2,
+        actualVersion: 3,
+        extra: { foo: 'bar' },
       };
-      const error = new ConflictError('Entity has 2 dependents', details);
+      const error = new ConflictError('Version mismatch', details);
 
       expect(error.details).toEqual(details);
       const typedDetails = error.details as typeof details;
-      expect(typedDetails.dependents).toHaveLength(2);
-      expect(typedDetails.count).toBe(2);
+      expect(typedDetails.expectedVersion).toBe(2);
+      expect(typedDetails.actualVersion).toBe(3);
+      expect(typedDetails.extra.foo).toBe('bar');
     });
   });
 
   describe('serializeErrors', () => {
     it('should return an array with the message', () => {
-      const error = new ConflictError('Cannot delete entity');
+      const error = new ConflictError('Version mismatch');
 
       const serialized = error.serializeErrors();
 
-      expect(serialized).toEqual([{ message: 'Cannot delete entity' }]);
+      expect(serialized).toEqual([{ message: 'Version mismatch' }]);
     });
 
     it('should return the same format regardless of details', () => {
-      const error = new ConflictError('Has dependents', { dependents: ['a', 'b'] });
+      const error = new ConflictError('Resource conflict', { expectedVersion: 2, actualVersion: 3 });
 
       const serialized = error.serializeErrors();
 
-      expect(serialized).toEqual([{ message: 'Has dependents' }]);
+      expect(serialized).toEqual([{ message: 'Resource conflict' }]);
     });
   });
 

@@ -49,7 +49,7 @@ class TestableApiService<T extends IEntity> extends GenericApiService<T> {
     this.hookCallOrder.push('onBeforeDelete');
     this.beforeDeleteCalls.push({ context, id, filters });
     if (this.shouldThrowOnBeforeDelete) {
-      throw new ConflictError('Cannot delete: entity has dependents', this.conflictErrorDetails);
+      throw new ConflictError('Version mismatch', this.conflictErrorDetails);
     }
   }
 
@@ -312,7 +312,7 @@ describe('GenericApiService lifecycle hooks', () => {
         const created = await service.create(getTestMetaOrgContext(), { name: 'Protected', isActive: true });
         service.resetTracking();
         service.shouldThrowOnBeforeDelete = true;
-        service.conflictErrorDetails = { dependents: ['template-1'] };
+        service.conflictErrorDetails = { field: 'email' };
         const context = getTestMetaOrgContext();
 
         await expect(service.deleteById(context, created!._id)).rejects.toThrow(ConflictError);
@@ -327,11 +327,7 @@ describe('GenericApiService lifecycle hooks', () => {
         const created = await service.create(getTestMetaOrgContext(), { name: 'Protected', isActive: true });
         service.resetTracking();
         service.shouldThrowOnBeforeDelete = true;
-        service.conflictErrorDetails = {
-          dependents: [
-            { type: 'Template', id: 'tpl-1', name: 'My Template' },
-          ],
-        };
+        service.conflictErrorDetails = { expectedVersion: 2, actualVersion: 3 };
         const context = getTestMetaOrgContext();
 
         try {
@@ -340,9 +336,10 @@ describe('GenericApiService lifecycle hooks', () => {
         } catch (error) {
           expect(error).toBeInstanceOf(ConflictError);
           expect((error as ConflictError).statusCode).toBe(409);
-          expect((error as ConflictError).message).toBe('Cannot delete: entity has dependents');
+          expect((error as ConflictError).message).toBe('Version mismatch');
           expect((error as ConflictError).details).toEqual({
-            dependents: [{ type: 'Template', id: 'tpl-1', name: 'My Template' }],
+            expectedVersion: 2,
+            actualVersion: 3,
           });
         }
       });
