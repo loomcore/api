@@ -29,8 +29,7 @@ class TestableApiService<T extends IEntity> extends GenericApiService<T> {
 
   public hookCallOrder: string[] = [];
 
-  public shouldThrowOnBeforeDelete = false;
-  public conflictErrorDetails: unknown = undefined;
+  public beforeDeleteReasons: string[] = [];
 
   protected override async onAfterWrite(
     context: IRequestContext,
@@ -45,20 +44,17 @@ class TestableApiService<T extends IEntity> extends GenericApiService<T> {
     context: IRequestContext,
     id?: AppIdType,
     filters?: Filters,
-  ): Promise<void> {
+  ): Promise<string[]> {
     this.hookCallOrder.push('onBeforeDelete');
     this.beforeDeleteCalls.push({ context, id, filters });
-    if (this.shouldThrowOnBeforeDelete) {
-      throw new ConflictError('Version mismatch', this.conflictErrorDetails);
-    }
+    return this.beforeDeleteReasons;
   }
 
   public resetTracking(): void {
     this.afterWriteCalls = [];
     this.beforeDeleteCalls = [];
     this.hookCallOrder = [];
-    this.shouldThrowOnBeforeDelete = false;
-    this.conflictErrorDetails = undefined;
+    this.beforeDeleteReasons = [];
   }
 }
 
@@ -308,26 +304,21 @@ describe('GenericApiService lifecycle hooks', () => {
         expect(service.beforeDeleteCalls[0].filters).toBeUndefined();
       });
 
-      it('should prevent database deletion when onBeforeDelete throws ConflictError', async () => {
-        const created = await service.create(getTestMetaOrgContext(), { name: 'Protected', isActive: true });
+      it('should allow the delete when onBeforeDelete returns an empty array', async () => {
+        const created = await service.create(getTestMetaOrgContext(), { name: 'To Delete', isActive: true });
         service.resetTracking();
-        service.shouldThrowOnBeforeDelete = true;
-        service.conflictErrorDetails = { field: 'email' };
         const context = getTestMetaOrgContext();
 
-        await expect(service.deleteById(context, created!._id)).rejects.toThrow(ConflictError);
+        const deleteResult = await service.deleteById(context, created!._id);
 
-        const stillExists = await service.getById(context, created!._id);
-        expect(stillExists).toBeDefined();
-        expect(stillExists.name).toBe('Protected');
-        expect(service.afterWriteCalls).toHaveLength(0);
+        expect(deleteResult.count).toBe(1);
+        expect(service.afterWriteCalls).toHaveLength(1);
       });
 
-      it('should include the ConflictError details when thrown from onBeforeDelete', async () => {
-        const created = await service.create(getTestMetaOrgContext(), { name: 'Protected', isActive: true });
+      it('should throw ConflictError with the returned reasons and skip the delete when onBeforeDelete returns reasons', async () => {
+        const created = await service.create(getTestMetaOrgContext(), { name: 'Kept', isActive: true });
         service.resetTracking();
-        service.shouldThrowOnBeforeDelete = true;
-        service.conflictErrorDetails = { expectedVersion: 2, actualVersion: 3 };
+        service.beforeDeleteReasons = ['Reason one', 'Reason two'];
         const context = getTestMetaOrgContext();
 
         try {
@@ -335,13 +326,18 @@ describe('GenericApiService lifecycle hooks', () => {
           expect.fail('Should have thrown ConflictError');
         } catch (error) {
           expect(error).toBeInstanceOf(ConflictError);
-          expect((error as ConflictError).statusCode).toBe(409);
-          expect((error as ConflictError).message).toBe('Version mismatch');
-          expect((error as ConflictError).details).toEqual({
-            expectedVersion: 2,
-            actualVersion: 3,
-          });
+          if (!(error instanceof ConflictError)) {
+            throw error;
+          }
+          expect(error.statusCode).toBe(409);
+          expect(error.message).toBe('Delete was blocked');
+          expect(error.reasons).toEqual(['Reason one', 'Reason two']);
         }
+
+        const stillExists = await service.getById(context, created!._id);
+        expect(stillExists).toBeDefined();
+        expect(stillExists.name).toBe('Kept');
+        expect(service.afterWriteCalls).toHaveLength(0);
       });
     });
 
@@ -363,18 +359,27 @@ describe('GenericApiService lifecycle hooks', () => {
         expect(service.beforeDeleteCalls[0].filters?.isActive).toEqual({ eq: true });
       });
 
-      it('should prevent database deletion when onBeforeDelete throws ConflictError', async () => {
+      it('should throw ConflictError with the returned reasons and skip the delete when onBeforeDelete returns reasons', async () => {
         await service.createMany(getTestMetaOrgContext(), [
-          { name: 'Protected 1', isActive: true },
-          { name: 'Protected 2', isActive: true },
+          { name: 'Kept 1', isActive: true },
+          { name: 'Kept 2', isActive: true },
         ]);
         service.resetTracking();
-        service.shouldThrowOnBeforeDelete = true;
+        service.beforeDeleteReasons = ['alpha', 'beta'];
         const context = getTestMetaOrgContext();
 
-        await expect(
-          service.deleteMany(context, { filters: { isActive: { eq: true } } }),
-        ).rejects.toThrow(ConflictError);
+        try {
+          await service.deleteMany(context, { filters: { isActive: { eq: true } } });
+          expect.fail('Should have thrown ConflictError');
+        } catch (error) {
+          expect(error).toBeInstanceOf(ConflictError);
+          if (!(error instanceof ConflictError)) {
+            throw error;
+          }
+          expect(error.statusCode).toBe(409);
+          expect(error.message).toBe('Delete was blocked');
+          expect(error.reasons).toEqual(['alpha', 'beta']);
+        }
 
         const remaining = await service.getAll(context);
         expect(remaining).toHaveLength(2);
@@ -426,7 +431,7 @@ describe('GenericApiService lifecycle hooks', () => {
       expect(created!.name).toBe('Test');
     });
 
-    it('should succeed on deleteById without a subclass override of onBeforeDelete', async () => {
+    it('should allow the delete when the default onBeforeDelete returns an empty array', async () => {
       const defaultService = new GenericApiService<TestEntity>(
         database,
         'testEntity',

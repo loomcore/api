@@ -10,7 +10,7 @@ import _ from 'lodash';
 import type { DeleteResult } from '../../databases/models/delete-result.js';
 import type { IDatabase } from '../../databases/models/index.js';
 import type { Operation } from '../../databases/operations/operation.js';
-import { IdNotFoundError, ServerError } from '../../errors/index.js';
+import { ConflictError, IdNotFoundError, ServerError } from '../../errors/index.js';
 import { auditForCreate } from '../utils/audit-for-create.util.js';
 import { auditForUpdate } from '../utils/audit-for-update.util.js';
 import { stripSenderProvidedSystemProperties } from '../utils/strip-sender-provided-system-properties.util.js';
@@ -219,7 +219,10 @@ export class GenericApiService<T extends IEntity, TContext extends IRequestConte
   async deleteById(context: TContext, id: AppIdType): Promise<DeleteResult> {
     this.assertValidId(id);
 
-    await this.onBeforeDelete(context, id);
+    const reasons = await this.onBeforeDelete(context, id);
+    if (reasons.length > 0) {
+      throw new ConflictError('Delete was blocked', reasons);
+    }
 
     const filters: Filters = { _id: { eq: id }, ...this.getScopeFilters(context) };
     const deleteResult = await this.database.deleteOne(this.pluralResourceName, filters);
@@ -236,7 +239,10 @@ export class GenericApiService<T extends IEntity, TContext extends IRequestConte
   async deleteMany(context: TContext, queryOptions: IQueryOptions): Promise<DeleteResult> {
     const { queryOptions: preparedQuery } = this.buildQuery(context, queryOptions, []);
 
-    await this.onBeforeDelete(context, undefined, preparedQuery.filters);
+    const reasons = await this.onBeforeDelete(context, undefined, preparedQuery.filters);
+    if (reasons.length > 0) {
+      throw new ConflictError('Delete was blocked', reasons);
+    }
 
     const deleteResult = await this.database.deleteMany(this.pluralResourceName, preparedQuery.filters || {});
 
@@ -357,7 +363,9 @@ export class GenericApiService<T extends IEntity, TContext extends IRequestConte
 
   /**
    * Lifecycle hook invoked before the database delete runs in deleteById and deleteMany.
-   * Default is a no-op. A derived service may throw to abort the delete before anything is removed.
+   * Default returns an empty array, which allows the delete to proceed.
+   * Return one or more reasons to abort the delete; the base service throws ConflictError with those reasons.
+   * A derived service may also throw to abort the delete.
    *
    * @param context The request/user context
    * @param id The target entity ID (for deleteById)
@@ -367,7 +375,7 @@ export class GenericApiService<T extends IEntity, TContext extends IRequestConte
     _context: TContext,
     _id?: AppIdType,
     _filters?: Filters,
-  ): Promise<void> {
-    // Default no-op — derived classes override to abort the delete
+  ): Promise<string[]> {
+    return [];
   }
 }

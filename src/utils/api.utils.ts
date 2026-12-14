@@ -14,7 +14,6 @@ export interface IApiResponseOptions<T> {
   messages?: string[];
   errors?: IError[];
   data?: T;
-  details?: unknown;
 }
 
 function apiResponse<T>(
@@ -70,15 +69,11 @@ function apiResponse<T>(
     };
   }
   else {
-    const errorResponse: IApiResponse<T> & { details?: unknown } = {
+    apiResponse = {
       success,
       status: status,
       errors: options.errors,
     };
-    if (options.details !== undefined) {
-      errorResponse.details = options.details;
-    }
-    apiResponse = errorResponse;
   }
 
   return response.status(status).json(apiResponse);
