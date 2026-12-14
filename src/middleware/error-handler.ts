@@ -60,14 +60,9 @@ export const errorHandler = (err: Error, req: Request, res: Response, next: Next
   }
 
   if (err instanceof CustomError) {
-    const responseOptions: { errors: { message: string; field?: string }[]; details?: unknown } = {
+    apiUtils.apiResponse(res, err.statusCode, {
       errors: err.serializeErrors()
-    };
-    // Include an optional opaque details payload when the error provides one
-    if ('details' in err && err.details !== undefined) {
-      responseOptions.details = err.details;
-    }
-    apiUtils.apiResponse(res, err.statusCode, responseOptions);
+    });
   }
   else {
     apiUtils.apiResponse(res, 500, {

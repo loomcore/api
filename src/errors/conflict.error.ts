@@ -2,15 +2,14 @@ import { CustomError } from '@loomcore/common/errors';
 
 /**
  * HTTP 409 — a request that conflicts with the current state of the resource.
- * Optional `details` is an opaque payload forwarded in the error response; the library does not inspect or shape it.
  */
 export class ConflictError extends CustomError {
   statusCode = 409;
-  details?: unknown;
+  readonly reasons: string[];
 
-  constructor(message: string, details?: unknown) {
+  constructor(message: string, reasons: string[] = []) {
     super(message);
-    this.details = details;
+    this.reasons = [...reasons];
 
     Object.setPrototypeOf(this, ConflictError.prototype);
 
@@ -18,6 +17,6 @@ export class ConflictError extends CustomError {
   }
 
   serializeErrors(): { message: string; field?: string | undefined }[] {
-    return [{ message: this.message }];
+    return [{ message: this.message }, ...this.reasons.map((reason) => ({ message: reason }))];
   }
 }
