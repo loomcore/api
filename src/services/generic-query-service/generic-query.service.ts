@@ -92,46 +92,6 @@ export class GenericQueryService<T extends IEntity, TContext extends IRequestCon
     return spec;
   }
 
-  protected getEffectiveScopes(): IQueryScope<TContext>[] {
-    const tenantScopes =
-      config.app.isMultiTenant && this.tenancy === 'isolated'
-        ? [tenantScope as IQueryScope<TContext>]
-        : [];
-    return [...tenantScopes, ...this.scopes];
-  }
-
-  protected getScopeFilters(context: TContext): Filters {
-    return this.getEffectiveScopes().reduce<Filters>(
-      (filters, scope) => ({ ...filters, ...scope.getFilters(context) }),
-      {},
-    );
-  }
-
-  /**
-   * Shapes the query via prepareQuery, then merges scope filters last so a prepareQuery
-   * override cannot drop or widen them. A caller-supplied filter on a scoped field is overwritten.
-   */
-  protected buildQuery(
-    context: TContext,
-    queryOptions: IQueryOptions,
-    operations: Operation[] = [],
-  ): { queryOptions: IQueryOptions; operations: Operation[] } {
-    const prepared = this.prepareQuery(context, queryOptions, operations);
-    return {
-      operations: prepared.operations,
-      queryOptions: {
-        ...prepared.queryOptions,
-        filters: { ...prepared.queryOptions.filters, ...this.getScopeFilters(context) },
-      },
-    };
-  }
-
-  protected applyScopesToEntity(context: TContext, entity: Partial<T>, isCreate: boolean): void {
-    for (const scope of this.getEffectiveScopes()) {
-      scope.applyToEntity(context, entity, isCreate);
-    }
-  }
-
   async getAll(context: TContext): Promise<T[]>;
 
   async getAll<TCustom extends IEntity>(
@@ -280,17 +240,6 @@ export class GenericQueryService<T extends IEntity, TContext extends IRequestCon
   }
 
   /**
-   * Reject ids that fail the active IdSchema (invalid ObjectId strings, empty string, non-positive
-   * postgres ints, etc.) with 400 — matching controller validation and main's Mongo ObjectId checks.
-   * A well-formed id that simply does not exist still yields IdNotFoundError (404) from callers.
-   */
-  protected assertValidId(id: AppIdType): void {
-    if (!Value.Check(getIdSchema(), id)) {
-      throw new BadRequestError('id is not a valid ObjectId');
-    }
-  }
-
-  /**
    * Hook for query shaping only (operations, joins, filter-value normalization, options).
    * Scope filters are merged after this in buildQuery and cannot be dropped here.
    */
@@ -314,15 +263,66 @@ export class GenericQueryService<T extends IEntity, TContext extends IRequestCon
     return this.processEntityAfterRead(context, spec, fromStorage);
   }
 
+  getModelSpec(): IModelSpec {
+    return this.modelSpec;
+  }
+
+  protected getEffectiveScopes(): IQueryScope<TContext>[] {
+    const tenantScopes =
+      config.app.isMultiTenant && this.tenancy === 'isolated'
+        ? [tenantScope as IQueryScope<TContext>]
+        : [];
+    return [...tenantScopes, ...this.scopes];
+  }
+
+  protected getScopeFilters(context: TContext): Filters {
+    return this.getEffectiveScopes().reduce<Filters>(
+      (filters, scope) => ({ ...filters, ...scope.getFilters(context) }),
+      {},
+    );
+  }
+
+  /**
+   * Shapes the query via prepareQuery, then merges scope filters last so a prepareQuery
+   * override cannot drop or widen them. A caller-supplied filter on a scoped field is overwritten.
+   */
+  protected buildQuery(
+    context: TContext,
+    queryOptions: IQueryOptions,
+    operations: Operation[] = [],
+  ): { queryOptions: IQueryOptions; operations: Operation[] } {
+    const prepared = this.prepareQuery(context, queryOptions, operations);
+    return {
+      operations: prepared.operations,
+      queryOptions: {
+        ...prepared.queryOptions,
+        filters: { ...prepared.queryOptions.filters, ...this.getScopeFilters(context) },
+      },
+    };
+  }
+
+  protected applyScopesToEntity(context: TContext, entity: Partial<T>, isCreate: boolean): void {
+    for (const scope of this.getEffectiveScopes()) {
+      scope.applyToEntity(context, entity, isCreate);
+    }
+  }
+
+  /**
+   * Reject ids that fail the active IdSchema (invalid ObjectId strings, empty string, non-positive
+   * postgres ints, etc.) with 400 — matching controller validation and main's Mongo ObjectId checks.
+   * A well-formed id that simply does not exist still yields IdNotFoundError (404) from callers.
+   */
+  protected assertValidId(id: AppIdType): void {
+    if (!Value.Check(getIdSchema(), id)) {
+      throw new BadRequestError('id is not a valid ObjectId');
+    }
+  }
+
   /**
    * Extension point for derived classes after storage→domain conversion.
    * Default is a no-op. Derived classes do NOT need to call super.
    */
   protected processEntityAfterRead(_context: TContext, _spec: IModelSpec, entity: T): T {
     return entity;
-  }
-
-  getModelSpec(): IModelSpec {
-    return this.modelSpec;
   }
 }
