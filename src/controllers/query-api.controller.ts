@@ -66,6 +66,55 @@ export abstract class QueryApiController<T extends IEntity, TContext extends IRe
     this.mapRoutes(app);
   }
 
+  mapRoutes(app: Application) {
+    // Map routes
+    // have to bind "this" because when express calls the function we tell it to here, it won't have any context and "this" will be undefined in our functions
+    app.get(`/api/${this.slug}`, this.authorize('get'), this.get.bind(this));
+    app.get(`/api/${this.slug}/all`, this.authorize('getAll'), this.getAll.bind(this));
+    app.get(`/api/${this.slug}/count`, this.authorize('getCount'), this.getCount.bind(this));
+    app.get(`/api/${this.slug}/:id`, this.authorize('getById'), this.getById.bind(this));
+  }
+
+
+  async getAll(req: Request, res: Response, next: NextFunction) {
+    res.set('Content-Type', 'application/json');
+    const context = this.createContext(req);
+    const entities = await this.service.getAll(context);
+    const { modelSpec, publicSpec } = await this.getResponseSpecs(context);
+    apiUtils.apiResponse<T[]>(res, 200, { data: entities }, modelSpec, publicSpec);
+  }
+
+  async get(req: Request, res: Response, next: NextFunction) {
+    res.set('Content-Type', 'application/json');
+    const context = this.createContext(req);
+
+    // Extract query options from request
+    const queryOptions = apiUtils.getQueryOptionsFromRequest(req);
+
+    // Get paged result from service
+    const pagedResult = await this.service.get(context, queryOptions);
+    const { modelSpec, publicSpec } = await this.getResponseSpecs(context);
+    apiUtils.apiResponse<IPagedResult<T>>(res, 200, { data: pagedResult }, modelSpec, publicSpec);
+  }
+
+  async getById(req: Request, res: Response, next: NextFunction) {
+    res.set('Content-Type', 'application/json');
+    const context = this.createContext(req);
+    const id = this.parseId(req);
+
+    const entity = await this.service.getById(context, id);
+    const { modelSpec, publicSpec } = await this.getResponseSpecs(context);
+    apiUtils.apiResponse<T>(res, 200, { data: entity }, modelSpec, publicSpec);
+  }
+
+  async getCount(req: Request, res: Response, next: NextFunction) {
+    res.set('Content-Type', 'application/json');
+    const context = this.createContext(req);
+    const count = await this.service.getCount(context); // result is in the form { count: number }
+    const { modelSpec, publicSpec } = await this.getResponseSpecs(context);
+    apiUtils.apiResponse<number>(res, 200, { data: count }, modelSpec, publicSpec);
+  }
+
   /**
    * Builds typed request context from Express.
    * Always wraps `req.userContext` (set by userContext middleware / authorize). Presence of a userContext
@@ -122,55 +171,6 @@ export abstract class QueryApiController<T extends IEntity, TContext extends IRe
    */
   protected authorize(method: string) {
     return authorizeMethod(this, method);
-  }
-
-  mapRoutes(app: Application) {
-    // Map routes
-    // have to bind "this" because when express calls the function we tell it to here, it won't have any context and "this" will be undefined in our functions
-    app.get(`/api/${this.slug}`, this.authorize('get'), this.get.bind(this));
-    app.get(`/api/${this.slug}/all`, this.authorize('getAll'), this.getAll.bind(this));
-    app.get(`/api/${this.slug}/count`, this.authorize('getCount'), this.getCount.bind(this));
-    app.get(`/api/${this.slug}/:id`, this.authorize('getById'), this.getById.bind(this));
-  }
-
-
-  async getAll(req: Request, res: Response, next: NextFunction) {
-    res.set('Content-Type', 'application/json');
-    const context = this.createContext(req);
-    const entities = await this.service.getAll(context);
-    const { modelSpec, publicSpec } = await this.getResponseSpecs(context);
-    apiUtils.apiResponse<T[]>(res, 200, { data: entities }, modelSpec, publicSpec);
-  }
-
-  async get(req: Request, res: Response, next: NextFunction) {
-    res.set('Content-Type', 'application/json');
-    const context = this.createContext(req);
-
-    // Extract query options from request
-    const queryOptions = apiUtils.getQueryOptionsFromRequest(req);
-
-    // Get paged result from service
-    const pagedResult = await this.service.get(context, queryOptions);
-    const { modelSpec, publicSpec } = await this.getResponseSpecs(context);
-    apiUtils.apiResponse<IPagedResult<T>>(res, 200, { data: pagedResult }, modelSpec, publicSpec);
-  }
-
-  async getById(req: Request, res: Response, next: NextFunction) {
-    res.set('Content-Type', 'application/json');
-    const context = this.createContext(req);
-    const id = this.parseId(req);
-
-    const entity = await this.service.getById(context, id);
-    const { modelSpec, publicSpec } = await this.getResponseSpecs(context);
-    apiUtils.apiResponse<T>(res, 200, { data: entity }, modelSpec, publicSpec);
-  }
-
-  async getCount(req: Request, res: Response, next: NextFunction) {
-    res.set('Content-Type', 'application/json');
-    const context = this.createContext(req);
-    const count = await this.service.getCount(context); // result is in the form { count: number }
-    const { modelSpec, publicSpec } = await this.getResponseSpecs(context);
-    apiUtils.apiResponse<number>(res, 200, { data: count }, modelSpec, publicSpec);
   }
 
 }

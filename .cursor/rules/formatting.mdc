@@ -1,5 +1,5 @@
 ---
-description: Line width and wrapping for TypeScript in this repo
+description: Line width, wrapping, and class member order for TypeScript in this repo
 alwaysApply: true
 ---
 
@@ -13,3 +13,15 @@ There is no Prettier/ESLint print-width in this project. Do **not** wrap as if t
 - **Object literals** stay one property per line when they have multiple properties. A call that takes an object can stay on one line up through the opening `{`, then properties wrap.
 - Do not split a call’s arguments onto separate lines just because there are multiple arguments, if the full call fits.
 - Imports with several named bindings may stay multiline.
+
+# Class member order
+
+Keep class members in this order. Apply it to all new and changed classes.
+
+1. Fields and properties: static, then instance, keeping their current relative order.
+2. The constructor.
+3. Public methods, including methods with no access modifier (public in TypeScript).
+4. Protected methods.
+5. Private methods, including `#private` ones.
+
+Getters and setters go in the group for their access level. Static and abstract methods go in the group for their access level. Overload signatures stay directly above their implementation. Within each group, keep the current relative order.

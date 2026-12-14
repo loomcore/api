@@ -83,48 +83,6 @@ export class TestMongoDatabase implements ITestDatabase {
     return this.mongoDb;
   }
 
-  private async _performInit(): Promise<IDatabase> {
-    // Set up MongoDB memory server if not already done
-    if (!this.database) {
-      this.mongoServer = await createMongoMemoryServer();
-      const uri = this.mongoServer.getUri();
-      this.mongoClient = await MongoClient.connect(uri);
-      this.mongoDb = this.mongoClient.db();
-      const testDatabase = new MongoDBDatabase(this.mongoDb);
-      this.database = testDatabase;
-      testUtils.initialize(testDatabase);
-      await this.createIndexes(this.mongoDb);
-
-      // Bootstrap a system user so createMetaOrg can populate audit columns.
-      // initSystemUserContext below replaces this with the meta org once it exists.
-      const { initializeSystemUserContext, isSystemUserContextInitialized } =
-        await import('@loomcore/common/models');
-      if (!isSystemUserContextInitialized()) {
-        initializeSystemUserContext(
-          config.email?.systemEmailAddress || 'system@test.com',
-          undefined,
-        );
-      }
-
-      await testUtils.createMetaOrg();
-    }
-
-    await initSystemUserContext(this.database);
-
-    return this.database;
-  }
-
-  private async createIndexes(db: Db) {
-    // create indexes - keep this in sync with the k8s/02-mongo-init-configmap.yaml that is used for actual deployment
-    //  If we can figure out how to use a single file for both, that would be great.
-    await db.command({
-      createIndexes: 'users', indexes: [{ key: { _orgId: 1, email: 1 }, name: 'email_index', unique: true, collation: { locale: 'en', strength: 1 } }]
-    });
-    await db.command({
-      createIndexes: 'organizations', indexes: [{ key: { code: 1 }, name: 'code_index', unique: true }]
-    });
-  }
-
   /**
    * Clear all collections in the database
    */
@@ -167,5 +125,47 @@ export class TestMongoDatabase implements ITestDatabase {
     this.database = null;
     this.mongoClient = null;
     this.mongoServer = null;
+  }
+
+  private async _performInit(): Promise<IDatabase> {
+    // Set up MongoDB memory server if not already done
+    if (!this.database) {
+      this.mongoServer = await createMongoMemoryServer();
+      const uri = this.mongoServer.getUri();
+      this.mongoClient = await MongoClient.connect(uri);
+      this.mongoDb = this.mongoClient.db();
+      const testDatabase = new MongoDBDatabase(this.mongoDb);
+      this.database = testDatabase;
+      testUtils.initialize(testDatabase);
+      await this.createIndexes(this.mongoDb);
+
+      // Bootstrap a system user so createMetaOrg can populate audit columns.
+      // initSystemUserContext below replaces this with the meta org once it exists.
+      const { initializeSystemUserContext, isSystemUserContextInitialized } =
+        await import('@loomcore/common/models');
+      if (!isSystemUserContextInitialized()) {
+        initializeSystemUserContext(
+          config.email?.systemEmailAddress || 'system@test.com',
+          undefined,
+        );
+      }
+
+      await testUtils.createMetaOrg();
+    }
+
+    await initSystemUserContext(this.database);
+
+    return this.database;
+  }
+
+  private async createIndexes(db: Db) {
+    // create indexes - keep this in sync with the k8s/02-mongo-init-configmap.yaml that is used for actual deployment
+    //  If we can figure out how to use a single file for both, that would be great.
+    await db.command({
+      createIndexes: 'users', indexes: [{ key: { _orgId: 1, email: 1 }, name: 'email_index', unique: true, collation: { locale: 'en', strength: 1 } }]
+    });
+    await db.command({
+      createIndexes: 'organizations', indexes: [{ key: { code: 1 }, name: 'code_index', unique: true }]
+    });
   }
 }

@@ -53,6 +53,67 @@ export class TestPostgresDatabase implements ITestDatabase {
     );
   }
 
+  /**
+   * Clear all tables in the database
+   */
+  async clearCollections(): Promise<void> {
+    if (!this.postgresClient) {
+      throw new Error('Database not initialized');
+    }
+
+    // Get all table names from the database
+    const result = await this.postgresClient.query(`
+      SELECT "table_name" 
+      FROM information_schema.tables 
+      WHERE "table_schema" = 'public'
+      AND "table_type" = 'BASE TABLE'
+    `);
+
+    // Truncate all tables
+    if (USE_REAL_POSTGRES) {
+      await this.postgresClient.query(
+        `TRUNCATE TABLE ${result.rows.map((row) => `"${row.table_name}"`).join(', ')} RESTART IDENTITY CASCADE`,
+      );
+    } else {
+      // pg-mem does not support truncating mutliple tables at once yet, so we need to truncate each table individually
+      result.rows.forEach(async (row) => {
+        await this.postgresClient?.query(
+          `TRUNCATE TABLE "${row.table_name}" RESTART IDENTITY CASCADE`,
+        );
+      });
+    }
+  }
+
+  /**
+   * Clean up PostgreSQL resources
+   */
+  async cleanup(): Promise<void> {
+    // Clean up test data first (only if database was initialized)
+    if (this.database) {
+      await testUtils.cleanup();
+    }
+
+    if (this.postgresClient) {
+      try {
+        if (this.postgresClient instanceof Pool) {
+          await this.postgresClient.end();
+        } else {
+          await (this.postgresClient as Client).end();
+        }
+      } catch (error) {
+        // Ignore errors during cleanup
+        console.warn('Error closing PostgreSQL connection:', error);
+      }
+    }
+
+    this.migrationPool = null;
+
+    // Reset initialization state
+    this.initPromise = null;
+    this.database = null;
+    this.postgresClient = null;
+  }
+
   private async _performInit(): Promise<IDatabase> {
     // Set up PostgreSQL test database if not already done
     if (!this.database) {
@@ -161,66 +222,5 @@ export class TestPostgresDatabase implements ITestDatabase {
         error.message,
       );
     }
-  }
-
-  /**
-   * Clear all tables in the database
-   */
-  async clearCollections(): Promise<void> {
-    if (!this.postgresClient) {
-      throw new Error('Database not initialized');
-    }
-
-    // Get all table names from the database
-    const result = await this.postgresClient.query(`
-      SELECT "table_name" 
-      FROM information_schema.tables 
-      WHERE "table_schema" = 'public'
-      AND "table_type" = 'BASE TABLE'
-    `);
-
-    // Truncate all tables
-    if (USE_REAL_POSTGRES) {
-      await this.postgresClient.query(
-        `TRUNCATE TABLE ${result.rows.map((row) => `"${row.table_name}"`).join(', ')} RESTART IDENTITY CASCADE`,
-      );
-    } else {
-      // pg-mem does not support truncating mutliple tables at once yet, so we need to truncate each table individually
-      result.rows.forEach(async (row) => {
-        await this.postgresClient?.query(
-          `TRUNCATE TABLE "${row.table_name}" RESTART IDENTITY CASCADE`,
-        );
-      });
-    }
-  }
-
-  /**
-   * Clean up PostgreSQL resources
-   */
-  async cleanup(): Promise<void> {
-    // Clean up test data first (only if database was initialized)
-    if (this.database) {
-      await testUtils.cleanup();
-    }
-
-    if (this.postgresClient) {
-      try {
-        if (this.postgresClient instanceof Pool) {
-          await this.postgresClient.end();
-        } else {
-          await (this.postgresClient as Client).end();
-        }
-      } catch (error) {
-        // Ignore errors during cleanup
-        console.warn('Error closing PostgreSQL connection:', error);
-      }
-    }
-
-    this.migrationPool = null;
-
-    // Reset initialization state
-    this.initPromise = null;
-    this.database = null;
-    this.postgresClient = null;
   }
 }

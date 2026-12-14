@@ -29,6 +29,128 @@ export class MigrationRunner {
     this.primaryTimezone = dbMigrationConfig.app.primaryTimezone || 'UTC';
   }
 
+  // --- Main Entry Point ---
+  public async run(command: 'up' | 'down' | 'reset' | 'create' = 'up', target?: string) {
+    try {
+      if (command === 'create') {
+        if (!target) {
+          throw new Error('Migration name is required for create. Example: npm run migrate create add-users-table');
+        }
+        await this.create(target);
+        return;
+      }
+
+      if (command === 'reset') {
+
+        if (!this.dbMigrationConfig) {
+          throw new Error('Reset configuration not found');
+        }
+        await this.wipeDatabase();
+        console.log('🚀 Restarting migrations...');
+        const migrator = await this.getMigrator();
+        await migrator.up(target ? { to: target } : undefined); // Support reset to specific point
+        await this.closeConnection();
+        console.log('✅ Reset complete.');
+        return;
+      }
+
+      const migrator = await this.getMigrator();
+
+      migrator.on('migrating', ({ name }) => console.log(`🚀 Migrating: ${name}`));
+      migrator.on('migrated', ({ name }) => console.log(`✅ Completed: ${name}`));
+
+      const pending = await migrator.pending();
+      console.log(`ℹ️  Found ${pending.length} pending migrations.`);
+
+      // Only warn if we are explicitly running 'up' and nothing is found
+      if (pending.length === 0 && command === 'up') {
+        console.log('⚠️  No pending migrations. (Check the path/glob if this is unexpected)');
+      }
+
+      switch (command) {
+        case 'up':
+          // If target is provided, migrate UP to (and including) that file
+          await migrator.up(target ? { to: target } : undefined);
+          console.log(target ? `✅ Migrated up to ${target}` : '✅ Migrations up to date.');
+          break;
+        case 'down':
+          // If target is provided, migrate DOWN until that file is the LAST one remaining
+          // (i.e., it reverts everything AFTER the target)
+          // If no target, it just reverts the very last one (step: 1)
+          if (target) {
+            await migrator.down({ to: target });
+            console.log(`✅ Reverted down to ${target}`);
+          } else {
+            await migrator.down();
+            console.log('✅ Reverted last migration.');
+          }
+          break;
+      }
+
+      await this.closeConnection();
+
+    } catch (err) {
+      console.error('❌ Migration failed:', err);
+      await this.closeConnection();
+      process.exit(1);
+    }
+  }
+
+  public async create(name: string) {
+    if (!name) {
+      throw new Error('Migration name is required');
+    }
+
+    // 1. Standardize the name (my feature -> my-feature)
+    const safeName = name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+    const filename = `${this.getTimestamp()}_${safeName}`;
+
+    // 2. determine extension and template based on DB_TYPE
+    let extension = '';
+    let content = '';
+
+    if (this.dbType === 'postgres') {
+      extension = 'sql';
+      content = `-- Migration: ${safeName}
+-- Created: ${new Date().toISOString()}
+
+-- up
+-- Write your CREATE/ALTER statements here...
+
+
+-- down
+-- Write your DROP/UNDO statements here...
+`;
+    }
+    else {
+      extension = 'ts';
+      content = `import { Db } from 'mongodb';
+
+// Migration: ${safeName}
+// Created: ${new Date().toISOString()}
+
+export const up = async ({ context: db, env }: { context: Db; env: string }) => {
+  // await db.collection('...')....
+};
+
+export const down = async ({ context: db, env }: { context: Db; env: string }) => {
+  // await db.collection('...')....
+};
+`;
+    }
+
+    // 3. Write the file
+    const fullPath = path.join(this.migrationsDir, `${filename}.${extension}`);
+
+    // Ensure directory exists
+    if (!fs.existsSync(this.migrationsDir)) {
+      fs.mkdirSync(this.migrationsDir, { recursive: true });
+    }
+
+    fs.writeFileSync(fullPath, content);
+    console.log(`✅ Created migration:\n   ${fullPath}`);
+  }
+
   private getTimestamp(): string {
     const now = new Date();
 
@@ -233,73 +355,6 @@ export class MigrationRunner {
     console.log('✅ Database wiped.');
   }
 
-  // --- Main Entry Point ---
-  public async run(command: 'up' | 'down' | 'reset' | 'create' = 'up', target?: string) {
-    try {
-      if (command === 'create') {
-        if (!target) {
-          throw new Error('Migration name is required for create. Example: npm run migrate create add-users-table');
-        }
-        await this.create(target);
-        return;
-      }
-
-      if (command === 'reset') {
-
-        if (!this.dbMigrationConfig) {
-          throw new Error('Reset configuration not found');
-        }
-        await this.wipeDatabase();
-        console.log('🚀 Restarting migrations...');
-        const migrator = await this.getMigrator();
-        await migrator.up(target ? { to: target } : undefined); // Support reset to specific point
-        await this.closeConnection();
-        console.log('✅ Reset complete.');
-        return;
-      }
-
-      const migrator = await this.getMigrator();
-
-      migrator.on('migrating', ({ name }) => console.log(`🚀 Migrating: ${name}`));
-      migrator.on('migrated', ({ name }) => console.log(`✅ Completed: ${name}`));
-
-      const pending = await migrator.pending();
-      console.log(`ℹ️  Found ${pending.length} pending migrations.`);
-
-      // Only warn if we are explicitly running 'up' and nothing is found
-      if (pending.length === 0 && command === 'up') {
-        console.log('⚠️  No pending migrations. (Check the path/glob if this is unexpected)');
-      }
-
-      switch (command) {
-        case 'up':
-          // If target is provided, migrate UP to (and including) that file
-          await migrator.up(target ? { to: target } : undefined);
-          console.log(target ? `✅ Migrated up to ${target}` : '✅ Migrations up to date.');
-          break;
-        case 'down':
-          // If target is provided, migrate DOWN until that file is the LAST one remaining
-          // (i.e., it reverts everything AFTER the target)
-          // If no target, it just reverts the very last one (step: 1)
-          if (target) {
-            await migrator.down({ to: target });
-            console.log(`✅ Reverted down to ${target}`);
-          } else {
-            await migrator.down();
-            console.log('✅ Reverted last migration.');
-          }
-          break;
-      }
-
-      await this.closeConnection();
-
-    } catch (err) {
-      console.error('❌ Migration failed:', err);
-      await this.closeConnection();
-      process.exit(1);
-    }
-  }
-
   private async closeConnection() {
     if (!this.dbConnection) return;
     try {
@@ -313,60 +368,5 @@ export class MigrationRunner {
     catch (e) {
       console.warn('Warning: Error closing connection', e);
     }
-  }
-
-  public async create(name: string) {
-    if (!name) {
-      throw new Error('Migration name is required');
-    }
-
-    // 1. Standardize the name (my feature -> my-feature)
-    const safeName = name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
-    const filename = `${this.getTimestamp()}_${safeName}`;
-
-    // 2. determine extension and template based on DB_TYPE
-    let extension = '';
-    let content = '';
-
-    if (this.dbType === 'postgres') {
-      extension = 'sql';
-      content = `-- Migration: ${safeName}
--- Created: ${new Date().toISOString()}
-
--- up
--- Write your CREATE/ALTER statements here...
-
-
--- down
--- Write your DROP/UNDO statements here...
-`;
-    }
-    else {
-      extension = 'ts';
-      content = `import { Db } from 'mongodb';
-
-// Migration: ${safeName}
-// Created: ${new Date().toISOString()}
-
-export const up = async ({ context: db, env }: { context: Db; env: string }) => {
-  // await db.collection('...')....
-};
-
-export const down = async ({ context: db, env }: { context: Db; env: string }) => {
-  // await db.collection('...')....
-};
-`;
-    }
-
-    // 3. Write the file
-    const fullPath = path.join(this.migrationsDir, `${filename}.${extension}`);
-
-    // Ensure directory exists
-    if (!fs.existsSync(this.migrationsDir)) {
-      fs.mkdirSync(this.migrationsDir, { recursive: true });
-    }
-
-    fs.writeFileSync(fullPath, content);
-    console.log(`✅ Created migration:\n   ${fullPath}`);
   }
 }

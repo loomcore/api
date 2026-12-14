@@ -41,31 +41,6 @@ export class GenericApiService<T extends IEntity, TContext extends IRequestConte
     super(database, singularResourceName, pluralResourceName, modelSpec, defaultOperations);
   }
 
-  /**
-   * Validates a document against the given model spec. Synchronous because the spec is resolved first.
-   * Override and call super.validate first for extra domain validation.
-   * Accepts typed values (e.g. Date objects) — TypeboxIsoDate Check accepts Date as well as ISO strings.
-   */
-  protected validate(spec: IModelSpec, entity: unknown, options: { partial: boolean }): void {
-    const errors = entityUtils.validate(spec, entity, options.partial);
-    entityUtils.handleValidationResult(errors, `${this.constructor.name}.validate`);
-  }
-
-  /**
-   * Detects fields that Clean will strip (schema additionalProperties not true).
-   * Runs before stripSenderProvidedSystemProperties so it reports fields unknown to fullSchema.
-   */
-  protected detectStrippedFields(context: TContext, spec: IModelSpec, entity: unknown): void {
-    const cleaned = spec.clean(structuredClone(entity));
-    if (!_.isEqual(cleaned, entity)) {
-      // TODO: log to persistent logging the fact we had to strip
-      this.onFieldsStripped(context, entity, cleaned);
-    }
-  }
-
-  /** Extension point; the default does nothing beyond the TODO above. */
-  protected onFieldsStripped(_context: TContext, _original: unknown, _cleaned: unknown): void {}
-
   async create(context: TContext, entity: Partial<T>): Promise<T | null> {
     let createdEntity: T | null = null;
 
@@ -288,53 +263,29 @@ export class GenericApiService<T extends IEntity, TContext extends IRequestConte
   }
 
   /**
-   * Common to all databases and not optional: strip client system props, audit when auditable,
-   * and decode via the resolved spec. Create-audit survival on full replace is enforced by
-   * IDatabase.replaceOne (Mongo and Postgres never overwrite _id/_created/_createdBy).
+   * Validates a document against the given model spec. Synchronous because the spec is resolved first.
+   * Override and call super.validate first for extra domain validation.
+   * Accepts typed values (e.g. Date objects) — TypeboxIsoDate Check accepts Date as well as ISO strings.
    */
-  private applySystemWriteRules(
-    context: TContext,
-    spec: IModelSpec,
-    entity: Partial<T>,
-    isCreate: boolean,
-  ): Partial<T> {
-    // Clone the entity to avoid modifying the original
-    let preparedEntity = _.clone(entity);
-
-    // Strip out any system properties sent by the client (allowId is always true — every caller needs it)
-    stripSenderProvidedSystemProperties(context.userContext, preparedEntity, true);
-
-    // Apply appropriate auditing based on operation type if the entity is auditable
-    if (spec.isAuditable) {
-      if (isCreate) {
-        auditForCreate(context.userContext, preparedEntity);
-      } else {
-        auditForUpdate(context.userContext, preparedEntity);
-      }
-    }
-
-    // Require a modelSpec for decode and conversion - without a schema we can't do either
-    if (!spec?.fullSchema) {
-      throw new ServerError(
-        `Cannot prepare entity: No model specification with schema provided for ${this.pluralResourceName}`,
-      );
-    }
-
-    /**
-     * We use TypeBox decode on all models here in prepareEntity for all saves (create, update, etc), transforming
-     *  entities before they go into the database. The analagous encode is used in apiUtils.apiResponse<T> in the
-     *  controllers, transforming entities back into json format as the response of the controller endpoints.
-     *  We keep the actual types (ObjectId, Date, etc) for use throughout the api, only transforming to their json
-     *  format when finally sending back to the client.
-     * Note: All our models define props that are ObjectIds in Mongodb as strings. That's why we have a separate step
-     *  (prepareEntityForStorage) to convert those strings into ObjectIds. As far as TypeBox is concerned, those props are strings.
-     *   This is necessary because shared model classes can't define anything as ObjectId - it would require
-     *   importing MongoDb, which we definitely don't want in a shared model library.
-     */
-    preparedEntity = spec.decode(preparedEntity);
-
-    return preparedEntity;
+  protected validate(spec: IModelSpec, entity: unknown, options: { partial: boolean }): void {
+    const errors = entityUtils.validate(spec, entity, options.partial);
+    entityUtils.handleValidationResult(errors, `${this.constructor.name}.validate`);
   }
+
+  /**
+   * Detects fields that Clean will strip (schema additionalProperties not true).
+   * Runs before stripSenderProvidedSystemProperties so it reports fields unknown to fullSchema.
+   */
+  protected detectStrippedFields(context: TContext, spec: IModelSpec, entity: unknown): void {
+    const cleaned = spec.clean(structuredClone(entity));
+    if (!_.isEqual(cleaned, entity)) {
+      // TODO: log to persistent logging the fact we had to strip
+      this.onFieldsStripped(context, entity, cleaned);
+    }
+  }
+
+  /** Extension point; the default does nothing beyond the TODO above. */
+  protected onFieldsStripped(_context: TContext, _original: unknown, _cleaned: unknown): void {}
 
   /**
    * Extension point for derived classes (email lowercase, password hashing, domain checks, etc.).
@@ -382,10 +333,56 @@ export class GenericApiService<T extends IEntity, TContext extends IRequestConte
    * @param context The request/user context
    * @param filters The filters the database delete will use, including all scope filters
    */
-  protected async onBeforeDelete(
-    _context: TContext,
-    _filters: Filters,
-  ): Promise<string[]> {
+  protected async onBeforeDelete(_context: TContext, _filters: Filters): Promise<string[]> {
     return [];
+  }
+
+  /**
+   * Common to all databases and not optional: strip client system props, audit when auditable,
+   * and decode via the resolved spec. Create-audit survival on full replace is enforced by
+   * IDatabase.replaceOne (Mongo and Postgres never overwrite _id/_created/_createdBy).
+   */
+  private applySystemWriteRules(
+    context: TContext,
+    spec: IModelSpec,
+    entity: Partial<T>,
+    isCreate: boolean,
+  ): Partial<T> {
+    // Clone the entity to avoid modifying the original
+    let preparedEntity = _.clone(entity);
+
+    // Strip out any system properties sent by the client (allowId is always true — every caller needs it)
+    stripSenderProvidedSystemProperties(context.userContext, preparedEntity, true);
+
+    // Apply appropriate auditing based on operation type if the entity is auditable
+    if (spec.isAuditable) {
+      if (isCreate) {
+        auditForCreate(context.userContext, preparedEntity);
+      } else {
+        auditForUpdate(context.userContext, preparedEntity);
+      }
+    }
+
+    // Require a modelSpec for decode and conversion - without a schema we can't do either
+    if (!spec?.fullSchema) {
+      throw new ServerError(
+        `Cannot prepare entity: No model specification with schema provided for ${this.pluralResourceName}`,
+      );
+    }
+
+    /**
+     * We use TypeBox decode on all models here in prepareEntity for all saves (create, update, etc), transforming
+     *  entities before they go into the database. The analagous encode is used in apiUtils.apiResponse<T> in the
+     *  controllers, transforming entities back into json format as the response of the controller endpoints.
+     *  We keep the actual types (ObjectId, Date, etc) for use throughout the api, only transforming to their json
+     *  format when finally sending back to the client.
+     * Note: All our models define props that are ObjectIds in Mongodb as strings. That's why we have a separate step
+     *  (prepareEntityForStorage) to convert those strings into ObjectIds. As far as TypeBox is concerned, those props are strings.
+     *   This is necessary because shared model classes can't define anything as ObjectId - it would require
+     *   importing MongoDb, which we definitely don't want in a shared model library.
+     */
+    preparedEntity = spec.decode(preparedEntity);
+
+    return preparedEntity;
   }
 }

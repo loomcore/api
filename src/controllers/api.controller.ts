@@ -72,80 +72,6 @@ export abstract class ApiController<T extends IEntity, TContext extends IRequest
     }
   }
 
-  /**
-   * Builds typed request context from Express.
-   * Always wraps `req.userContext` (set by userContext middleware / authorize). Presence of a userContext
-   * is not authentication — that is decided only by authorize / @Authorize / @AllowAnonymous.
-   */
-  protected createContext(req: Request): TContext {
-    return { userContext: req.userContext } as TContext;
-  }
-
-  /**
-   * Converts the `:id` route param to AppIdType via TypeBox.
-   */
-  protected parseId(req: Request): AppIdType {
-    const idParam = req.params?.id;
-    if (!idParam) {
-      throw new BadRequestError('ID parameter is required');
-    }
-
-    try {
-      return Value.Convert(this.idSchema, idParam) as AppIdType;
-    } catch (error: any) {
-      throw new BadRequestError(`Invalid ID format: ${error.message || error}`);
-    }
-  }
-
-  /**
-   * Memoized createPublicSpec(resolvedSpec). Used when the controller was not given an explicit publicSpec.
-   */
-  protected getPublicSpec(resolvedSpec: IModelSpec): IModelSpec {
-    let cached = this.publicSpecCache.get(resolvedSpec);
-    if (!cached) {
-      cached = createPublicSpec(resolvedSpec);
-      this.publicSpecCache.set(resolvedSpec, cached);
-    }
-    return cached;
-  }
-
-  /**
-   * Resolves the model spec for this request and the public spec used for encoding.
-   * Explicit constructor publicSpec wins; otherwise createPublicSpec(resolved) (memoized).
-   */
-  protected async getResponseSpecs(context: TContext): Promise<{ modelSpec: IModelSpec; publicSpec: IModelSpec }> {
-    const modelSpec = await this.service.resolveModelSpec(context);
-    const publicSpec = this.explicitPublicSpec ? this.publicSpec! : this.getPublicSpec(modelSpec);
-    return { modelSpec, publicSpec };
-  }
-
-  /**
-   * Transport conversion only: ISO strings → Date (and other Transform fields) via Convert+Decode.
-   * Does not Clean (so detectStrippedFields still sees unknown fields) and does not validate.
-   */
-  protected async decodeRequestBody<TBody>(context: TContext, body: TBody, partial: boolean): Promise<TBody> {
-    const spec = await this.service.resolveModelSpec(context);
-    const schema = partial ? spec.partialSchema : spec.fullSchema;
-    return Value.Parse(['Convert', 'Decode'], schema, structuredClone(body)) as TBody;
-  }
-
-  /**
-   * Resolves @Authorize metadata for a controller method and returns Express middleware.
-   * Use from mapRoutes in this class or any derived controller:
-   *
-   *   app.get(`/api/${this.slug}/me`, this.authorize('getSelf'), this.getSelf.bind(this));
-   *
-   * Pass the method name so metadata can be read from the prototype — a bound function
-   * is a distinct object and does not carry decorator metadata.
-   *
-   * Typed as `string` (not `keyof this`) so the same helper is valid in derived
-   * `mapRoutes` methods. Polymorphic `this` makes `keyof this` unusable on a
-   * base-class method: even `this.authorize('get')` fails to type-check.
-   */
-  protected authorize(method: string) {
-    return authorizeMethod(this, method);
-  }
-
   mapRoutes(app: Application) {
     // Map routes
     // have to bind "this" because when express calls the function we tell it to here, it won't have any context and "this" will be undefined in our functions
@@ -269,5 +195,79 @@ export abstract class ApiController<T extends IEntity, TContext extends IRequest
     const deleteResult = await this.service.deleteById(context, id);
     const { modelSpec, publicSpec } = await this.getResponseSpecs(context);
     apiUtils.apiResponse<DeleteResult>(res, 200, { data: deleteResult }, modelSpec, publicSpec);
+  }
+
+  /**
+   * Builds typed request context from Express.
+   * Always wraps `req.userContext` (set by userContext middleware / authorize). Presence of a userContext
+   * is not authentication — that is decided only by authorize / @Authorize / @AllowAnonymous.
+   */
+  protected createContext(req: Request): TContext {
+    return { userContext: req.userContext } as TContext;
+  }
+
+  /**
+   * Converts the `:id` route param to AppIdType via TypeBox.
+   */
+  protected parseId(req: Request): AppIdType {
+    const idParam = req.params?.id;
+    if (!idParam) {
+      throw new BadRequestError('ID parameter is required');
+    }
+
+    try {
+      return Value.Convert(this.idSchema, idParam) as AppIdType;
+    } catch (error: any) {
+      throw new BadRequestError(`Invalid ID format: ${error.message || error}`);
+    }
+  }
+
+  /**
+   * Memoized createPublicSpec(resolvedSpec). Used when the controller was not given an explicit publicSpec.
+   */
+  protected getPublicSpec(resolvedSpec: IModelSpec): IModelSpec {
+    let cached = this.publicSpecCache.get(resolvedSpec);
+    if (!cached) {
+      cached = createPublicSpec(resolvedSpec);
+      this.publicSpecCache.set(resolvedSpec, cached);
+    }
+    return cached;
+  }
+
+  /**
+   * Resolves the model spec for this request and the public spec used for encoding.
+   * Explicit constructor publicSpec wins; otherwise createPublicSpec(resolved) (memoized).
+   */
+  protected async getResponseSpecs(context: TContext): Promise<{ modelSpec: IModelSpec; publicSpec: IModelSpec }> {
+    const modelSpec = await this.service.resolveModelSpec(context);
+    const publicSpec = this.explicitPublicSpec ? this.publicSpec! : this.getPublicSpec(modelSpec);
+    return { modelSpec, publicSpec };
+  }
+
+  /**
+   * Transport conversion only: ISO strings → Date (and other Transform fields) via Convert+Decode.
+   * Does not Clean (so detectStrippedFields still sees unknown fields) and does not validate.
+   */
+  protected async decodeRequestBody<TBody>(context: TContext, body: TBody, partial: boolean): Promise<TBody> {
+    const spec = await this.service.resolveModelSpec(context);
+    const schema = partial ? spec.partialSchema : spec.fullSchema;
+    return Value.Parse(['Convert', 'Decode'], schema, structuredClone(body)) as TBody;
+  }
+
+  /**
+   * Resolves @Authorize metadata for a controller method and returns Express middleware.
+   * Use from mapRoutes in this class or any derived controller:
+   *
+   *   app.get(`/api/${this.slug}/me`, this.authorize('getSelf'), this.getSelf.bind(this));
+   *
+   * Pass the method name so metadata can be read from the prototype — a bound function
+   * is a distinct object and does not carry decorator metadata.
+   *
+   * Typed as `string` (not `keyof this`) so the same helper is valid in derived
+   * `mapRoutes` methods. Polymorphic `this` makes `keyof this` unusable on a
+   * base-class method: even `this.authorize('get')` fails to type-check.
+   */
+  protected authorize(method: string) {
+    return authorizeMethod(this, method);
   }
 }
